@@ -1,14 +1,14 @@
 import httpx
 
-from . import config
+from . import config, http
 
 API = f"https://api.telegram.org/bot{config.BOT_TOKEN}"
 
 
 async def call(method: str, **payload):
-    async with httpx.AsyncClient(timeout=15) as c:
-        r = await c.post(f"{API}/{method}", json=payload)
-        return r.json()
+    c = http.client()
+    r = await c.post(f"{API}/{method}", json=payload)
+    return r.json()
 
 
 def _markup(button=None, keyboard=None):
@@ -60,13 +60,13 @@ async def answer_callback(callback_id: str, text: str = ""):
 
 
 async def send_document(chat_id: int, filename: str, content: bytes, caption: str = ""):
-    async with httpx.AsyncClient(timeout=30) as c:
-        r = await c.post(
-            f"{API}/sendDocument",
-            data={"chat_id": str(chat_id), "caption": caption},
-            files={"document": (filename, content, "text/csv")},
-        )
-        return r.json()
+    c = http.client()
+    r = await c.post(
+        f"{API}/sendDocument",
+        data={"chat_id": str(chat_id), "caption": caption},
+        files={"document": (filename, content, "text/csv")},
+    )
+    return r.json()
 
 
 COMMANDS = [

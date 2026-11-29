@@ -226,8 +226,9 @@ def test_full_flow():
         assert "Edited" in texts("editMessageText")[-1]
         assert "13.40" in last() and "chicken rice set" in last() and "other" in last()
         tap(c, f"s:{pid}")
+        assert "Saving…" in texts("editMessageText")[-2]
         assert "Saved <b>SGD 13.40</b>" in texts("editMessageText")[-1] and "#1" in texts("editMessageText")[-1]
-        tap(c, f"s:{pid}"); assert "expired or was already handled" in sent[-2]["text"]  # no double save
+        tap(c, f"s:{pid}"); assert "already handled" in texts("editMessageText")[-1]  # no double save
         assert len(SHEET["tabs"][month]["rows"]) == 2
 
         # Cancel
@@ -279,6 +280,7 @@ def test_legacy_sheet_is_migrated():
         assert "Expenses" not in tabs
         assert now.strftime("%b %Y") in tabs and prev.strftime("%b %Y") in tabs
         assert tabs[now.strftime("%b %Y")]["rows"][1][1] == "laksa"
+        assert json.loads(R["user:42"])["layout"] == store.LAYOUT
         msg(c, "/recent"); assert "claude credit" in last()
         msg(c, "/delete 1"); assert "Deleted #1" in last()
         assert len(tabs[prev.strftime("%b %Y")]["rows"]) == 1  # header only

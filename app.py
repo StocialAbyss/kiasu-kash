@@ -8,6 +8,7 @@ Routes
   GET  /setup?secret=...  One-time: registers the webhook with Telegram
 """
 
+import asyncio
 import csv
 import hashlib
 import hmac
@@ -211,9 +212,10 @@ async def handle(msg: dict):
     last_two = google.months_between(now.replace(day=1) - timedelta(days=1), now)
 
     # One-time upgrade for sheets made by the first version (single tab).
-    moved = await sheet.migrate_legacy()
-    if moved:
-        await tg.send(chat_id, f"🗂 Upgraded your sheet: moved {moved} expenses into monthly tabs.")
+    if command:
+        moved = await upgrade_if_needed(user_id, user, sheet)
+        if moved:
+            await tg.send(chat_id, f"🗂 Upgraded your sheet: moved {moved} expenses into monthly tabs.")
 
     if command in ("/today", "/week", "/month"):
         if command == "/today":
@@ -311,6 +313,17 @@ async def handle(msg: dict):
     await tg.send(chat_id, preview_text(pending), keyboard=preview_keyboard(pid))
 
 
+async def upgrade_if_needed(user_id: int, user: dict, sheet: google.UserSheet) -> int:
+    """Move v1 single-tab sheets to monthly tabs, once. Skips the Google call
+    entirely for users already on the new layout."""
+    if user.get("layout") == store.LAYOUT:
+        return 0
+    moved = await sheet.migrate_legacy()
+    await store.save_user(user_id, user["refresh_token"], user["spreadsheet_id"])
+    user["layout"] = store.LAYOUT
+    return moved
+
+
 # --------------------------------------------------------------------------- #
 # Confirm-before-save buttons
 # --------------------------------------------------------------------------- #
@@ -349,70 +362,81 @@ async def handle_callback(cq: dict):
         await tg.answer_callback(cq["id"], "This bot is private.")
         return
 
-    pending = await store.get_pending(user_id, pid)
+    # Stop the button's loading spinner straight away, while we look things up.
+    # Save takes the pending expense atomically so a double tap can't save twice.
+    lookup = store.pop_pending(user_id, pid) if action == "s" else store.get_pending(user_id, pid)
+    _, pending = await asyncio.gather(tg.answer_callback(cq["id"]), lookup)
+
     if not pending:
-        await tg.answer_callback(cq["id"], "This expense has expired or was already handled.")
-        await tg.edit(chat_id, mid, "⌛ <i>Expired. Send the expense again to log it.</i>")
+        await tg.edit(chat_id, mid, "⌛ <i>Expired or already handled. Send the expense again to log it.</i>")
         return
 
     if action == "c":  # show category picker
-        await tg.answer_callback(cq["id"])
         await tg.edit_keyboard(chat_id, mid, category_keyboard(pid, pending["category"]))
         return
 
     if action == "b":  # back to Save / Cancel
-        await tg.answer_callback(cq["id"])
         await tg.edit_keyboard(chat_id, mid, preview_keyboard(pid))
         return
 
     if action == "k":  # picked a category
         pending["category"] = extra or "other"
-        await store.save_pending(user_id, pid, pending)
-        await tg.answer_callback(cq["id"], f"Category: {pending['category']}")
-        await tg.edit(chat_id, mid, preview_text(pending), keyboard=preview_keyboard(pid))
+        await asyncio.gather(
+            store.save_pending(user_id, pid, pending),
+            tg.edit(chat_id, mid, preview_text(pending), keyboard=preview_keyboard(pid)),
+        )
         return
 
     if action == "e":  # wait for a corrected message
-        await store.set_awaiting_edit(user_id, pid, mid)
-        await tg.answer_callback(cq["id"])
-        await tg.send(
-            chat_id,
-            "✏️ Send the corrected expense, e.g. <code>13.50 chicken rice</code>\n"
-            "<i>Add a #tag to change the category too.</i>",
+        await asyncio.gather(
+            store.set_awaiting_edit(user_id, pid, mid),
+            tg.send(chat_id, "✏️ Send the corrected expense, e.g. <code>13.50 chicken rice</code>\n"
+                             "<i>Add a #tag to change the category too.</i>"),
         )
         return
 
     if action == "x":  # cancel
-        await store.pop_pending(user_id, pid)
-        await tg.answer_callback(cq["id"], "Cancelled")
-        await tg.edit(chat_id, mid, f"❌ <s>{fmt(pending['amount'])} {esc(pending['item'])}</s>  <i>not saved</i>")
+        await asyncio.gather(
+            store.pop_pending(user_id, pid),
+            tg.edit(chat_id, mid, f"❌ <s>{fmt(pending['amount'])} {esc(pending['item'])}</s>  <i>not saved</i>"),
+        )
         return
 
     if action == "s":  # save to the sheet
-        pending = await store.pop_pending(user_id, pid)
-        if not pending:
-            await tg.answer_callback(cq["id"], "Already saved.")
-            return
-        user = await store.get_user(user_id)
+        # Show progress immediately while we talk to Google.
+        _, user, eid = await asyncio.gather(
+            tg.edit(chat_id, mid, preview_text(pending, "⏳ <b>Saving…</b>")),
+            store.get_user(user_id),
+            store.next_id(user_id),
+        )
         if not user:
             await store.save_pending(user_id, pid, pending)
-            await tg.answer_callback(cq["id"])
+            await tg.edit(chat_id, mid, preview_text(pending), keyboard=preview_keyboard(pid))
             await tg.send(chat_id, "Connect a Google Sheet first 👇",
                           button=("Connect Google Sheets", connect_link(user_id, chat_id)))
             return
-        await tg.answer_callback(cq["id"], "Saving…")
+
         sheet = google.UserSheet(user_id, user["refresh_token"], user["spreadsheet_id"])
-        await sheet.migrate_legacy()
         when = datetime.fromisoformat(pending["when"])
-        try:
-            eid = await store.next_id(user_id)
-            await sheet.append(eid, when, pending["amount"], pending["category"], pending["item"])
-        except Exception:
-            await store.save_pending(user_id, pid, pending)  # let them tap Save again
-            raise
         now = datetime.now(config.TZ)
-        today_total = sum(r["amount"] for r in await sheet.rows([(now.year, now.month)])
-                          if r["when"] >= start_of_day(now))
+        try:
+            await upgrade_if_needed(user_id, user, sheet)
+            await sheet.tabs()  # load once, shared by the two calls below
+            # Write the row and read today's earlier spending at the same time.
+            _, earlier = await asyncio.gather(
+                sheet.append(eid, when, pending["amount"], pending["category"], pending["item"]),
+                sheet.rows([(now.year, now.month)]),
+            )
+        except Exception:
+            # Put it back so they can tap Save again.
+            await store.save_pending(user_id, pid, pending)
+            await tg.edit(chat_id, mid, preview_text(pending, "⚠️ <b>Couldn't save. Try again?</b>"),
+                          keyboard=preview_keyboard(pid))
+            raise
+        today_total = sum(r["amount"] for r in earlier
+                          if r["when"] >= start_of_day(now) and r["id"] != eid)
+        if when >= start_of_day(now):
+            today_total += pending["amount"]
         await tg.edit(
             chat_id, mid,
             f"✅ Saved <b>{fmt(pending['amount'])}</b> — {esc(pending['item'])} "
@@ -420,8 +444,6 @@ async def handle_callback(cq: dict):
             f"Today so far: {fmt(today_total)}",
         )
         return
-
-    await tg.answer_callback(cq["id"])
 
 
 # --------------------------------------------------------------------------- #

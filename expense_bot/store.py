@@ -3,10 +3,9 @@ refresh token and spreadsheet ID. Expenses themselves live in Google Sheets."""
 
 import json
 
-import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import config
+from . import config, http
 
 _fernet = Fernet(config.ENCRYPTION_KEY.encode()) if config.ENCRYPTION_KEY else None
 
@@ -23,14 +22,14 @@ def decrypt(s: str) -> str | None:
 
 
 async def cmd(*args):
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.post(
-            config.REDIS_URL,
-            headers={"Authorization": f"Bearer {config.REDIS_TOKEN}"},
-            json=[str(a) for a in args],
-        )
-        r.raise_for_status()
-        return r.json().get("result")
+    c = http.client()
+    r = await c.post(
+        config.REDIS_URL,
+        headers={"Authorization": f"Bearer {config.REDIS_TOKEN}"},
+        json=[str(a) for a in args],
+    )
+    r.raise_for_status()
+    return r.json().get("result")
 
 
 # ---- user records --------------------------------------------------------- #
@@ -43,8 +42,12 @@ async def get_user(tg_id: int) -> dict | None:
     return data if data["refresh_token"] else None
 
 
-async def save_user(tg_id: int, refresh_token: str, spreadsheet_id: str):
-    data = {"refresh_token": encrypt(refresh_token), "spreadsheet_id": spreadsheet_id}
+LAYOUT = 2  # 2 = monthly tabs; anything else may need migrating
+
+
+async def save_user(tg_id: int, refresh_token: str, spreadsheet_id: str, layout: int = LAYOUT):
+    data = {"refresh_token": encrypt(refresh_token), "spreadsheet_id": spreadsheet_id,
+            "layout": layout}
     await cmd("SET", f"user:{tg_id}", json.dumps(data))
 
 

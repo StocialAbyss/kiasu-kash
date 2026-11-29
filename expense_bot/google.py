@@ -12,7 +12,7 @@ from urllib.parse import quote, urlencode
 
 import httpx
 
-from . import config, store
+from . import config, http, store
 from .parsing import CATEGORY_KEYWORDS
 
 SCOPE = "https://www.googleapis.com/auth/drive.file"
@@ -52,26 +52,26 @@ def auth_url(state: str) -> str:
 
 
 async def exchange_code(code: str) -> dict:
-    async with httpx.AsyncClient(timeout=15) as c:
-        r = await c.post(TOKEN_URL, data={
-            "code": code,
-            "client_id": config.GOOGLE_CLIENT_ID,
-            "client_secret": config.GOOGLE_CLIENT_SECRET,
-            "redirect_uri": config.REDIRECT_URI,
-            "grant_type": "authorization_code",
-        })
+    c = http.client()
+    r = await c.post(TOKEN_URL, data={
+        "code": code,
+        "client_id": config.GOOGLE_CLIENT_ID,
+        "client_secret": config.GOOGLE_CLIENT_SECRET,
+        "redirect_uri": config.REDIRECT_URI,
+        "grant_type": "authorization_code",
+    })
     r.raise_for_status()
     return r.json()
 
 
 async def _refresh(refresh_token: str) -> dict:
-    async with httpx.AsyncClient(timeout=15) as c:
-        r = await c.post(TOKEN_URL, data={
-            "refresh_token": refresh_token,
-            "client_id": config.GOOGLE_CLIENT_ID,
-            "client_secret": config.GOOGLE_CLIENT_SECRET,
-            "grant_type": "refresh_token",
-        })
+    c = http.client()
+    r = await c.post(TOKEN_URL, data={
+        "refresh_token": refresh_token,
+        "client_id": config.GOOGLE_CLIENT_ID,
+        "client_secret": config.GOOGLE_CLIENT_SECRET,
+        "grant_type": "refresh_token",
+    })
     if r.status_code in (400, 401):
         raise NeedsReconnect("Google access expired or was revoked")
     r.raise_for_status()
@@ -79,8 +79,8 @@ async def _refresh(refresh_token: str) -> dict:
 
 
 async def revoke(refresh_token: str):
-    async with httpx.AsyncClient(timeout=10) as c:
-        await c.post("https://oauth2.googleapis.com/revoke", data={"token": refresh_token})
+    c = http.client()
+    await c.post("https://oauth2.googleapis.com/revoke", data={"token": refresh_token})
 
 
 # ---- Tab helpers ----------------------------------------------------------- #
@@ -225,8 +225,8 @@ class UserSheet:
     async def _api(self, method: str, url: str, **kw):
         for attempt in (0, 1):
             token = await self._token(force=attempt == 1)
-            async with httpx.AsyncClient(timeout=20) as c:
-                r = await c.request(method, url, headers={"Authorization": f"Bearer {token}"}, **kw)
+            c = http.client()
+            r = await c.request(method, url, headers={"Authorization": f"Bearer {token}"}, **kw)
             if r.status_code == 401 and attempt == 0:
                 await store.clear_access_token(self.tg_id)
                 continue
