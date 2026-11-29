@@ -40,3 +40,8 @@ ALLOWED_USER_IDS = {
 
 SHEET_TITLE = _env("SHEET_TITLE", default="Kiasu Kash")
 TAB = "Expenses"
+
+# Shown on the website's privacy policy / terms pages.
+CONTACT_EMAIL = _env("CONTACT_EMAIL")
+# Optional: Google Search Console HTML-tag verification code (for brand verification).
+GOOGLE_SITE_VERIFICATION = _env("GOOGLE_SITE_VERIFICATION")

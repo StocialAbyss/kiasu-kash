@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from expense_bot import config, google, store, telegram as tg
+from expense_bot import config, google, pages, store, telegram as tg
 from expense_bot.parsing import parse_expense
 
 log = logging.getLogger("expense-bot")
@@ -369,5 +369,15 @@ async def setup(secret: str = ""):
 
 
 @app.get("/")
-async def root():
-    return page("Kiasu Kash", "Running. Talk to the bot on Telegram.")
+async def home():
+    return HTMLResponse(pages.home())
+
+
+@app.get("/privacy")
+async def privacy():
+    return HTMLResponse(pages.privacy())
+
+
+@app.get("/terms")
+async def terms():
+    return HTMLResponse(pages.terms())

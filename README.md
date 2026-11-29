@@ -71,6 +71,16 @@ https://<your-vercel-url>/setup?secret=<TELEGRAM_WEBHOOK_SECRET>
 ```
 You should see `"ok": true`. Then open your bot in Telegram, send `/start`, and then `/connect`.
 
+### 7. Publishing the Google app (branding)
+The bot serves the pages Google asks for:
+- Home page: `https://<your-vercel-url>/`
+- Privacy policy: `https://<your-vercel-url>/privacy`
+- Terms of service: `https://<your-vercel-url>/terms`
+
+Set `CONTACT_EMAIL` in Vercel so the pages show a contact address. For Google brand verification
+(to show the app name/logo on the consent screen), verify the domain in Google Search Console and put the
+HTML-tag code in `GOOGLE_SITE_VERIFICATION`.
+
 ## Using the bot
 
 | Send | What happens |

@@ -218,3 +218,12 @@ def test_legacy_sheet_is_migrated():
         msg(c, "/recent"); assert "claude credit" in last()
         msg(c, "/delete 1"); assert "Deleted #1" in last()
         assert len(tabs[prev.strftime("%b %Y")]["rows"]) == 1  # header only
+
+
+def test_public_pages():
+    c = TestClient(A.app)
+    home = c.get("/").text
+    assert 'href="/privacy"' in home and "drive.file" in home and "t.me/kiasu_kash_bot" in home
+    p = c.get("/privacy")
+    assert p.status_code == 200 and "Limited Use" in p.text and "/disconnect" in p.text
+    assert c.get("/terms").status_code == 200
