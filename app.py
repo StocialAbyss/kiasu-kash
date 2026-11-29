@@ -14,6 +14,7 @@ import hmac
 import html
 import io
 import logging
+import secrets
 import time
 from datetime import datetime, timedelta
 
@@ -21,7 +22,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from expense_bot import config, google, pages, store, telegram as tg
-from expense_bot.parsing import parse_expense
+from expense_bot.parsing import TAG_RE, parse_expense
 
 log = logging.getLogger("expense-bot")
 logging.basicConfig(level=logging.INFO)
@@ -94,7 +95,7 @@ def start_of_day(dt: datetime) -> datetime:
 HELP = (
     "💸 <b>Kiasu Kash</b>\n\n"
     "1. Tap /connect and approve Google access. I'll create a sheet in your Drive.\n"
-    "2. Then just send expenses:\n"
+    "2. Send an expense, check it, then tap ✅ Save:\n"
     "<code>12.50 chicken rice</code>\n"
     "<code>grab 18.20</code>\n"
     "<code>45 shopee #shopping</code>  (#tag sets the category)\n\n"
@@ -120,15 +121,23 @@ async def telegram_webhook(request: Request):
         raise HTTPException(status_code=403)
 
     update = await request.json()
-    msg = update.get("message")
-    if not msg or "text" not in msg or "from" not in msg:
-        return {"ok": True}
+    if "callback_query" in update:
+        cq = update["callback_query"]
+        msg = cq.get("message") or {}
+        if not msg:
+            return {"ok": True}
+        sender, handler = cq, handle_callback(cq)
+    else:
+        msg = update.get("message")
+        if not msg or "text" not in msg or "from" not in msg:
+            return {"ok": True}
+        sender, handler = msg, handle(msg)
 
     chat_id = msg["chat"]["id"]
     try:
-        await handle(msg)
+        await handler
     except google.NeedsReconnect:
-        user_id = msg["from"]["id"]
+        user_id = sender["from"]["id"]
         await tg.send(
             chat_id,
             "⚠️ I can't reach your Google Sheet anymore (access expired, was "
@@ -276,21 +285,143 @@ async def handle(msg: dict):
         await tg.send(chat_id, "Unknown command. Send /help to see what I can do.")
         return
 
-    # ---- Plain message: log an expense ----
+    # ---- Plain message: an expense to confirm ----
     parsed = parse_expense(text)
+    awaiting = await store.pop_awaiting_edit(user_id)
     if not parsed:
+        if awaiting:  # keep waiting for a valid correction
+            await store.set_awaiting_edit(user_id, awaiting["pid"], awaiting["mid"])
         await tg.send(chat_id, "I couldn't find an amount. Try something like: <code>12.50 lunch</code>")
         return
     amount, category, item = parsed
-    eid = await store.next_id(user_id)
-    await sheet.append(eid, now, amount, category, item)
 
-    today_total = sum(r["amount"] for r in await sheet.rows(this_month) if r["when"] >= start_of_day(now))
-    await tg.send(
-        chat_id,
-        f"✅ Logged <b>{fmt(amount)}</b> — {esc(item)} <code>[{esc(category)}]</code>  (#{eid})\n"
-        f"Today so far: {fmt(today_total)}",
+    if awaiting and (old := await store.get_pending(user_id, awaiting["pid"])):
+        # Correction for an expense that's still waiting to be saved
+        pid = awaiting["pid"]
+        if not TAG_RE.search(text):
+            category = old["category"]  # keep the category they already picked
+        pending = {**old, "amount": amount, "item": item, "category": category}
+        await store.save_pending(user_id, pid, pending)
+        await tg.edit(chat_id, awaiting["mid"], "✏️ <i>Edited, see below.</i>")
+    else:
+        pid = secrets.token_hex(4)
+        pending = {"amount": amount, "category": category, "item": item, "when": now.isoformat()}
+        await store.save_pending(user_id, pid, pending)
+
+    await tg.send(chat_id, preview_text(pending), keyboard=preview_keyboard(pid))
+
+
+# --------------------------------------------------------------------------- #
+# Confirm-before-save buttons
+# --------------------------------------------------------------------------- #
+def preview_text(p: dict, heading: str = "📝 <b>Confirm this expense?</b>") -> str:
+    when = datetime.fromisoformat(p["when"])
+    return (
+        f"{heading}\n\n"
+        f"<b>Item:</b> {esc(p['item'])}\n"
+        f"<b>Amount:</b> {fmt(p['amount'])}\n"
+        f"<b>Category:</b> {esc(p['category'])}\n"
+        f"<b>When:</b> {when:%a %d %b, %I:%M %p}"
     )
+
+
+def preview_keyboard(pid: str) -> list:
+    return [
+        [("✅ Save", f"s:{pid}"), ("❌ Cancel", f"x:{pid}")],
+        [("🏷 Category", f"c:{pid}"), ("✏️ Edit item/amount", f"e:{pid}")],
+    ]
+
+
+def category_keyboard(pid: str, current: str) -> list:
+    buttons = [(("• " if c == current else "") + c, f"k:{pid}:{c}") for c in google.CATEGORIES]
+    rows = [buttons[i:i + 3] for i in range(0, len(buttons), 3)]
+    return rows + [[("« Back", f"b:{pid}")]]
+
+
+async def handle_callback(cq: dict):
+    msg = cq["message"]
+    chat_id, mid = msg["chat"]["id"], msg["message_id"]
+    user_id = cq["from"]["id"]
+    action, _, rest = (cq.get("data") or "").partition(":")
+    pid, _, extra = rest.partition(":")
+
+    if config.ALLOWED_USER_IDS and user_id not in config.ALLOWED_USER_IDS:
+        await tg.answer_callback(cq["id"], "This bot is private.")
+        return
+
+    pending = await store.get_pending(user_id, pid)
+    if not pending:
+        await tg.answer_callback(cq["id"], "This expense has expired or was already handled.")
+        await tg.edit(chat_id, mid, "⌛ <i>Expired. Send the expense again to log it.</i>")
+        return
+
+    if action == "c":  # show category picker
+        await tg.answer_callback(cq["id"])
+        await tg.edit_keyboard(chat_id, mid, category_keyboard(pid, pending["category"]))
+        return
+
+    if action == "b":  # back to Save / Cancel
+        await tg.answer_callback(cq["id"])
+        await tg.edit_keyboard(chat_id, mid, preview_keyboard(pid))
+        return
+
+    if action == "k":  # picked a category
+        pending["category"] = extra or "other"
+        await store.save_pending(user_id, pid, pending)
+        await tg.answer_callback(cq["id"], f"Category: {pending['category']}")
+        await tg.edit(chat_id, mid, preview_text(pending), keyboard=preview_keyboard(pid))
+        return
+
+    if action == "e":  # wait for a corrected message
+        await store.set_awaiting_edit(user_id, pid, mid)
+        await tg.answer_callback(cq["id"])
+        await tg.send(
+            chat_id,
+            "✏️ Send the corrected expense, e.g. <code>13.50 chicken rice</code>\n"
+            "<i>Add a #tag to change the category too.</i>",
+        )
+        return
+
+    if action == "x":  # cancel
+        await store.pop_pending(user_id, pid)
+        await tg.answer_callback(cq["id"], "Cancelled")
+        await tg.edit(chat_id, mid, f"❌ <s>{fmt(pending['amount'])} {esc(pending['item'])}</s>  <i>not saved</i>")
+        return
+
+    if action == "s":  # save to the sheet
+        pending = await store.pop_pending(user_id, pid)
+        if not pending:
+            await tg.answer_callback(cq["id"], "Already saved.")
+            return
+        user = await store.get_user(user_id)
+        if not user:
+            await store.save_pending(user_id, pid, pending)
+            await tg.answer_callback(cq["id"])
+            await tg.send(chat_id, "Connect a Google Sheet first 👇",
+                          button=("Connect Google Sheets", connect_link(user_id, chat_id)))
+            return
+        await tg.answer_callback(cq["id"], "Saving…")
+        sheet = google.UserSheet(user_id, user["refresh_token"], user["spreadsheet_id"])
+        await sheet.migrate_legacy()
+        when = datetime.fromisoformat(pending["when"])
+        try:
+            eid = await store.next_id(user_id)
+            await sheet.append(eid, when, pending["amount"], pending["category"], pending["item"])
+        except Exception:
+            await store.save_pending(user_id, pid, pending)  # let them tap Save again
+            raise
+        now = datetime.now(config.TZ)
+        today_total = sum(r["amount"] for r in await sheet.rows([(now.year, now.month)])
+                          if r["when"] >= start_of_day(now))
+        await tg.edit(
+            chat_id, mid,
+            f"✅ Saved <b>{fmt(pending['amount'])}</b> — {esc(pending['item'])} "
+            f"<code>[{esc(pending['category'])}]</code>  (#{eid})\n"
+            f"Today so far: {fmt(today_total)}",
+        )
+        return
+
+    await tg.answer_callback(cq["id"])
 
 
 # --------------------------------------------------------------------------- #

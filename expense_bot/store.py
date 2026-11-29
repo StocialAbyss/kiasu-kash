@@ -67,3 +67,31 @@ async def clear_access_token(tg_id: int):
 
 async def next_id(tg_id: int) -> int:
     return int(await cmd("INCR", f"seq:{tg_id}"))
+
+
+# ---- expenses waiting for the user to confirm ------------------------------ #
+PENDING_TTL = 24 * 3600
+
+
+async def save_pending(tg_id: int, pid: str, data: dict):
+    await cmd("SET", f"pending:{tg_id}:{pid}", json.dumps(data), "EX", PENDING_TTL)
+
+
+async def get_pending(tg_id: int, pid: str) -> dict | None:
+    raw = await cmd("GET", f"pending:{tg_id}:{pid}")
+    return json.loads(raw) if raw else None
+
+
+async def pop_pending(tg_id: int, pid: str) -> dict | None:
+    """Fetch and delete atomically, so a double-tap on Save can't save twice."""
+    raw = await cmd("GETDEL", f"pending:{tg_id}:{pid}")
+    return json.loads(raw) if raw else None
+
+
+async def set_awaiting_edit(tg_id: int, pid: str, message_id: int):
+    await cmd("SET", f"awaiting:{tg_id}", json.dumps({"pid": pid, "mid": message_id}), "EX", 900)
+
+
+async def pop_awaiting_edit(tg_id: int) -> dict | None:
+    raw = await cmd("GETDEL", f"awaiting:{tg_id}")
+    return json.loads(raw) if raw else None

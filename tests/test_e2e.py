@@ -41,6 +41,8 @@ async def fake_cmd(*a):
         for k in a[1:]:
             R.pop(k, None)
         return 1
+    if c == "GETDEL":
+        return R.pop(a[1], None)
     if c == "INCR":
         R[a[1]] = str(int(R.get(a[1], 0)) + 1)
         return int(R[a[1]])
@@ -128,7 +130,9 @@ def handle_sheets(req):
 def setup_mocks(m):
     def tg(req):
         ct = req.headers.get("content-type", "")
-        sent.append(json.loads(req.content) if ct.startswith("application/json") else {"doc": True})
+        body = json.loads(req.content) if ct.startswith("application/json") else {"doc": True}
+        body["_method"] = str(req.url).rsplit("/", 1)[1]
+        sent.append(body)
         return httpx.Response(200, json={"ok": True})
 
     m.post(url__regex=r"https://api\.telegram\.org/.*").mock(side_effect=tg)
@@ -143,6 +147,35 @@ def msg(c, text, uid=42):
     return c.post("/api/telegram", headers={"X-Telegram-Bot-Api-Secret-Token": "sec"}, json={
         "update_id": 1,
         "message": {"message_id": 1, "from": {"id": uid}, "chat": {"id": uid}, "text": text}})
+
+
+def tap(c, data, uid=42, mid=500):
+    return c.post("/api/telegram", headers={"X-Telegram-Bot-Api-Secret-Token": "sec"}, json={
+        "update_id": 2, "callback_query": {
+            "id": "cb", "from": {"id": uid}, "data": data,
+            "message": {"message_id": mid, "chat": {"id": uid}}}})
+
+
+def buttons():
+    """Callback data of the latest message that has an inline keyboard."""
+    for m in reversed(sent):
+        kb = (m.get("reply_markup") or {}).get("inline_keyboard")
+        if kb and "callback_data" in kb[0][0]:
+            return [b["callback_data"] for row in kb for b in row]
+    raise AssertionError("no keyboard")
+
+
+def texts(method):
+    return [m.get("text", "") for m in sent if m["_method"] == method]
+
+
+def log_expense(c, text, uid=42):
+    """Send an expense and tap Save."""
+    msg(c, text, uid)
+    assert "Confirm this expense" in last()
+    save = next(b for b in buttons() if b.startswith("s:"))
+    tap(c, save, uid)
+    return texts("editMessageText")[-1]
 
 
 def last():
@@ -175,19 +208,50 @@ def test_full_flow():
 
         assert "expired" in c.get("/oauth/callback?state=42.42.%d.bad&code=x" % time.time()).text
 
-        msg(c, "12.50 chicken rice"); assert "food" in last() and "#1" in last()
-        msg(c, "grab 18.20"); assert "transport" in last()
-        msg(c, "45 shopee #shopping"); assert "Today so far: SGD 75.70" in last()
-        row = SHEET["tabs"][month]["rows"][1]
-        assert isinstance(row[0], float) and row[1] == "chicken rice" and row[3] == 12.5 and row[4] == 1
+        # Preview first: nothing is written until Save
+        msg(c, "12.50 chicken rice")
+        assert "Confirm this expense" in last() and "food" in last()
+        assert len(SHEET["tabs"][month]["rows"]) == 1
+        pid = buttons()[0].split(":")[1]
 
-        msg(c, "/month"); assert "SGD 75.70" in last() and "3 items" in last()
+        # Change category via buttons
+        tap(c, f"c:{pid}"); assert "editMessageReplyMarkup" == sent[-1]["_method"]
+        assert f"k:{pid}:transport" in buttons()
+        tap(c, f"k:{pid}:other"); assert "<b>Category:</b> other" in texts("editMessageText")[-1]
+
+        # Edit item/amount: category picked above is kept
+        tap(c, f"e:{pid}"); assert "Send the corrected expense" in last()
+        msg(c, "hello"); assert "couldn't find" in last()          # still waiting
+        msg(c, "13.40 chicken rice set")
+        assert "Edited" in texts("editMessageText")[-1]
+        assert "13.40" in last() and "chicken rice set" in last() and "other" in last()
+        tap(c, f"s:{pid}")
+        assert "Saved <b>SGD 13.40</b>" in texts("editMessageText")[-1] and "#1" in texts("editMessageText")[-1]
+        tap(c, f"s:{pid}"); assert "expired or was already handled" in sent[-2]["text"]  # no double save
+        assert len(SHEET["tabs"][month]["rows"]) == 2
+
+        # Cancel
+        msg(c, "99 something"); pid2 = buttons()[0].split(":")[1]
+        tap(c, f"x:{pid2}"); assert "not saved" in texts("editMessageText")[-1]
+        assert len(SHEET["tabs"][month]["rows"]) == 2
+
+        # Edit with a #tag changes the category
+        msg(c, "7 bus"); pid3 = buttons()[0].split(":")[1]
+        tap(c, f"e:{pid3}"); msg(c, "7 bus to school #education")
+        assert "education" in last()
+        tap(c, f"x:{pid3}")
+
+        assert "transport" in log_expense(c, "grab 18.20")
+        assert "Today so far: SGD 76.60" in log_expense(c, "45 shopee #shopping")
+        row = SHEET["tabs"][month]["rows"][1]
+        assert isinstance(row[0], float) and row[1] == "chicken rice set" and row[3] == 13.4 and row[4] == 1
+
+        msg(c, "/month"); assert "SGD 76.60" in last() and "3 items" in last()
         msg(c, "/recent"); assert last().index("#3") < last().index("#1")
         msg(c, "/delete 2"); assert "Deleted #2" in last()
         msg(c, "/undo"); assert "shopee" in last()
-        msg(c, "/today"); assert "SGD 12.50" in last() and "1 item)" in last()
+        msg(c, "/today"); assert "SGD 13.40" in last() and "1 item)" in last()
         msg(c, "/export"); assert last() == "<doc>"
-        msg(c, "hello"); assert "couldn't find" in last()
         msg(c, "/disconnect"); assert "Disconnected" in last()
         msg(c, "5 kopi"); assert "connect" in last().lower()
         msg(c, "/today", uid=99); assert "connect" in last().lower()
