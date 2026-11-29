@@ -10,8 +10,6 @@ Sheet layout: one tab per month ("Nov 2026"), newest first.
 from datetime import datetime, timedelta
 from urllib.parse import quote, urlencode
 
-import httpx
-
 from . import config, http, store
 from .parsing import CATEGORY_KEYWORDS
 

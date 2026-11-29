@@ -9,6 +9,7 @@ Routes
 """
 
 import asyncio
+import base64
 import csv
 import hashlib
 import hmac
@@ -20,9 +21,10 @@ import time
 from datetime import datetime, timedelta
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from expense_bot import config, google, pages, store, telegram as tg
+from expense_bot import assets, config, google, pages, store
+from expense_bot import telegram as tg
 from expense_bot.parsing import TAG_RE, parse_expense
 
 log = logging.getLogger("expense-bot")
@@ -208,7 +210,6 @@ async def handle(msg: dict):
         return
 
     now = datetime.now(config.TZ)
-    this_month = [(now.year, now.month)]
     last_two = google.months_between(now.replace(day=1) - timedelta(days=1), now)
 
     # One-time upgrade for sheets made by the first version (single tab).
@@ -524,6 +525,25 @@ async def setup(secret: str = ""):
 @app.get("/")
 async def home():
     return HTMLResponse(pages.home())
+
+
+CACHE = {"Cache-Control": "public, max-age=86400"}
+
+
+@app.get("/logo.svg")
+async def logo():
+    return Response(assets.LOGO_SVG, media_type="image/svg+xml", headers=CACHE)
+
+
+@app.get("/favicon.png")
+@app.get("/favicon.ico")
+async def favicon():
+    return Response(base64.b64decode(assets.FAVICON_PNG_B64), media_type="image/png", headers=CACHE)
+
+
+@app.get("/apple-touch-icon.png")
+async def apple_touch_icon():
+    return Response(base64.b64decode(assets.APPLE_TOUCH_PNG_B64), media_type="image/png", headers=CACHE)
 
 
 @app.get("/privacy")

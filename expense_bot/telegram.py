@@ -1,4 +1,3 @@
-import httpx
 
 from . import config, http
 

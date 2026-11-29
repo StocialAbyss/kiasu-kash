@@ -45,3 +45,5 @@ TAB = "Expenses"
 CONTACT_EMAIL = _env("CONTACT_EMAIL")
 # Optional: Google Search Console HTML-tag verification code (for brand verification).
 GOOGLE_SITE_VERIFICATION = _env("GOOGLE_SITE_VERIFICATION")
+# Telegram username of the bot, without @ (used on the website).
+BOT_USERNAME = _env("BOT_USERNAME", default="kiasu_kash_bot")

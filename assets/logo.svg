@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#3f9a46"/>
+      <stop offset="100%" stop-color="#1b5e20"/>
+    </radialGradient>
+    <radialGradient id="skin" cx="45%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#ffd9b8"/>
+      <stop offset="100%" stop-color="#eeb48a"/>
+    </radialGradient>
+    <radialGradient id="coin" cx="40%" cy="35%" r="70%">
+      <stop offset="0%" stop-color="#ffe680"/>
+      <stop offset="100%" stop-color="#f2b705"/>
+    </radialGradient>
+    <clipPath id="circle"><circle cx="256" cy="256" r="256"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#circle)">
+    <!-- background -->
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <!-- floating dollar sparkles -->
+    <g fill="#a5d6a7" opacity="0.55" font-family="Arial Black, Arial, sans-serif" font-weight="900">
+      <text x="62" y="150" font-size="44">$</text>
+      <text x="420" y="118" font-size="34">$</text>
+      <text x="70" y="330" font-size="28">¢</text>
+    </g>
+
+    <!-- body / white singlet -->
+    <path d="M86 512 C92 420 150 382 210 372 L302 372 C362 382 420 420 426 512 Z" fill="#f2b98f" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+    <path d="M150 512 C150 450 170 410 196 392 C222 420 290 420 316 392 C342 410 362 450 362 512 Z" fill="#ffffff" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+    <!-- singlet straps shading -->
+    <path d="M196 392 C222 420 290 420 316 392" fill="none" stroke="#d9e4da" stroke-width="5"/>
+
+    <!-- neck -->
+    <path d="M214 340 L214 384 C232 404 280 404 298 384 L298 340 Z" fill="#eeb48a" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+
+    <!-- ears -->
+    <ellipse cx="140" cy="236" rx="26" ry="34" fill="url(#skin)" stroke="#3b2a20" stroke-width="7"/>
+    <path d="M140 222 C132 232 134 246 144 252" fill="none" stroke="#c98b63" stroke-width="5" stroke-linecap="round"/>
+    <ellipse cx="372" cy="236" rx="26" ry="34" fill="url(#skin)" stroke="#3b2a20" stroke-width="7"/>
+    <path d="M372 222 C380 232 378 246 368 252" fill="none" stroke="#c98b63" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- pencil behind right ear -->
+    <g transform="rotate(-38 392 196)">
+      <rect x="352" y="186" width="96" height="20" rx="3" fill="#ffca28" stroke="#3b2a20" stroke-width="6"/>
+      <rect x="436" y="186" width="18" height="20" rx="3" fill="#f48fb1" stroke="#3b2a20" stroke-width="6"/>
+      <path d="M352 186 L330 196 L352 206 Z" fill="#ffe0b2" stroke="#3b2a20" stroke-width="6" stroke-linejoin="round"/>
+      <path d="M337 193 L330 196 L337 199 Z" fill="#3b2a20"/>
+    </g>
+
+    <!-- head -->
+    <path d="M256 92 C340 92 374 150 374 222 C374 300 326 352 256 352 C186 352 138 300 138 222 C138 150 172 92 256 92 Z" fill="url(#skin)" stroke="#3b2a20" stroke-width="7"/>
+    <!-- bald shine -->
+    <ellipse cx="222" cy="128" rx="34" ry="15" fill="#fff4e8" opacity="0.85" transform="rotate(-18 222 128)"/>
+    <!-- comb-over strands -->
+    <path d="M206 108 C236 96 276 98 300 112" fill="none" stroke="#5d5d5d" stroke-width="5" stroke-linecap="round"/>
+    <path d="M214 118 C244 106 282 110 304 124" fill="none" stroke="#5d5d5d" stroke-width="5" stroke-linecap="round"/>
+    <!-- grey side hair -->
+    <path d="M146 214 C140 176 150 150 166 138 C164 160 168 180 176 196 Z" fill="#9e9e9e" stroke="#3b2a20" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M366 214 C372 176 362 150 346 138 C348 160 344 180 336 196 Z" fill="#9e9e9e" stroke="#3b2a20" stroke-width="6" stroke-linejoin="round"/>
+
+    <!-- forehead wrinkles (worried / kiasu) -->
+    <path d="M222 156 C240 150 272 150 290 156" fill="none" stroke="#c98b63" stroke-width="4.5" stroke-linecap="round"/>
+    <path d="M230 168 C246 163 266 163 282 168" fill="none" stroke="#c98b63" stroke-width="4.5" stroke-linecap="round"/>
+
+    <!-- eyebrows: one raised, sceptical -->
+    <path d="M188 186 C202 172 226 172 240 182" fill="none" stroke="#6b6b6b" stroke-width="11" stroke-linecap="round"/>
+    <path d="M272 190 C288 184 310 184 324 192" fill="none" stroke="#6b6b6b" stroke-width="11" stroke-linecap="round"/>
+
+    <!-- glasses -->
+    <rect x="178" y="198" width="72" height="56" rx="18" fill="#ffffff" fill-opacity="0.55" stroke="#1f1f1f" stroke-width="8"/>
+    <rect x="262" y="198" width="72" height="56" rx="18" fill="#ffffff" fill-opacity="0.55" stroke="#1f1f1f" stroke-width="8"/>
+    <path d="M250 222 C254 216 258 216 262 222" fill="none" stroke="#1f1f1f" stroke-width="7" stroke-linecap="round"/>
+    <path d="M178 216 L150 210" stroke="#1f1f1f" stroke-width="7" stroke-linecap="round"/>
+    <path d="M334 216 L362 210" stroke="#1f1f1f" stroke-width="7" stroke-linecap="round"/>
+    <!-- lens glints -->
+    <path d="M190 210 L202 206" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+    <path d="M274 210 L286 206" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- eyes glancing sideways at the coin -->
+    <ellipse cx="234" cy="232" rx="10" ry="12" fill="#2b1d14"/>
+    <ellipse cx="318" cy="232" rx="10" ry="12" fill="#2b1d14"/>
+    <circle cx="237" cy="228" r="3.5" fill="#ffffff"/>
+    <circle cx="321" cy="228" r="3.5" fill="#ffffff"/>
+
+    <!-- nose -->
+    <path d="M250 236 C238 262 240 278 256 280 C270 281 276 272 270 262" fill="#f0a77d" stroke="#3b2a20" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- cheeks -->
+    <ellipse cx="196" cy="282" rx="20" ry="12" fill="#ff8a80" opacity="0.45"/>
+    <ellipse cx="318" cy="282" rx="20" ry="12" fill="#ff8a80" opacity="0.45"/>
+
+    <!-- moustache -->
+    <path d="M214 296 C228 284 248 286 256 296 C264 286 284 284 298 296 C288 306 268 306 256 300 C244 306 224 306 214 296 Z" fill="#8a8a8a" stroke="#3b2a20" stroke-width="5" stroke-linejoin="round"/>
+    <!-- cheeky grin -->
+    <path d="M226 312 C242 330 274 330 290 310" fill="#7a2e1f" stroke="#3b2a20" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M234 314 C248 320 268 320 282 313" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- hand holding a gold coin -->
+    <g>
+      <circle cx="400" cy="372" r="50" fill="url(#coin)" stroke="#3b2a20" stroke-width="7"/>
+      <circle cx="400" cy="372" r="36" fill="none" stroke="#c99400" stroke-width="5"/>
+      <text x="400" y="394" text-anchor="middle" font-family="Arial Black, Arial, sans-serif" font-weight="900" font-size="58" fill="#8a6100">$</text>
+      <path d="M372 344 L380 336" stroke="#fff8d6" stroke-width="6" stroke-linecap="round"/>
+      <!-- fingers wrapped round the coin -->
+      <path d="M352 420 C344 400 350 384 364 384 C372 384 376 392 376 402 L376 418" fill="url(#skin)" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+      <path d="M330 512 C330 470 340 432 360 414 L430 414 C440 430 440 460 432 512 Z" fill="url(#skin)" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+      <path d="M376 414 C376 402 386 398 396 400 C404 402 408 410 406 418" fill="url(#skin)" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+      <path d="M406 416 C408 404 420 402 428 408 C434 414 434 420 430 426" fill="url(#skin)" stroke="#3b2a20" stroke-width="7" stroke-linejoin="round"/>
+    </g>
+  </g>
+  <circle cx="256" cy="256" r="252" fill="none" stroke="#0f3d13" stroke-width="8"/>
+</svg>
