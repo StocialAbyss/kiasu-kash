@@ -85,7 +85,7 @@ You should see `"ok": true`. Then open your bot in Telegram, send `/start`, and 
 | `/export` | CSV download |
 | `/connect` · `/disconnect` | Link / unlink Google |
 
-You can also edit the sheet by hand. Summaries read whatever is in it, as long as the Date and Amount columns stay valid. To tune auto-categorisation, edit `CATEGORY_KEYWORDS` in `expense_bot/parsing.py`.
+**The sheet:** one tab per month (e.g. `Nov 2026`, newest first) with columns Date · Item · Category · Amount · #, a category dropdown, and a summary panel (month total + spend per category). You can also edit the sheet by hand. Summaries read whatever is in it, as long as the Date and Amount columns stay valid. To tune auto-categorisation, edit `CATEGORY_KEYWORDS` in `expense_bot/parsing.py`.
 
 ## Project layout
 

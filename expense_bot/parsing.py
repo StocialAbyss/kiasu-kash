@@ -1,4 +1,4 @@
-"""Turn a message like '12.50 chicken rice' into (amount, category, note)."""
+"""Turn a message like '12.50 chicken rice' into (amount, category, item)."""
 
 import re
 
@@ -8,7 +8,11 @@ CATEGORY_KEYWORDS = {
         "noodle", "mala", "hawker", "kopi", "coffee", "tea", "bubble", "boba",
         "mcd", "kfc", "grabfood", "foodpanda", "deliveroo", "snack", "drink",
         "restaurant", "cafe", "bbq", "groceries", "grocery", "ntuc", "fairprice",
-        "sheng siong", "cold storage", "giant",
+        "sheng siong", "cold storage", "giant", "laksa", "prata", "nasi",
+        "lemak", "chicken", "duck", "pork", "fish", "soup", "ramen", "sushi",
+        "pizza", "burger", "bread", "cake", "dessert", "fruit", "milo", "teh",
+        "zi char", "zichar", "economic rice", "cai png", "yong tau foo", "dim sum",
+        "hotpot", "steamboat", "kaya", "toast", "bubble tea", "starbucks",
     ],
     "transport": [
         "grab", "gojek", "taxi", "cab", "tada", "mrt", "bus", "ezlink",
@@ -24,7 +28,8 @@ CATEGORY_KEYWORDS = {
     ],
     "bills": [
         "phone", "mobile", "singtel", "starhub", "m1", "circles", "internet",
-        "wifi", "electricity", "rent", "bill", "subscription",
+        "wifi", "electricity", "rent", "bill", "subscription", "insurance",
+        "utilities", "water", "aircon", "conservancy",
     ],
     "health": [
         "gym", "clinic", "doctor", "pharmacy", "guardian", "watsons",
@@ -37,8 +42,8 @@ AMOUNT_RE = re.compile(r"(?<![\w.])\$?(\d+(?:\.\d{1,2})?)(?![\w.])")
 TAG_RE = re.compile(r"#(\w+)")
 
 
-def guess_category(note: str) -> str:
-    lower = note.lower()
+def guess_category(item: str) -> str:
+    lower = item.lower()
     words = set(re.findall(r"[a-z0-9\-]+", lower))
     for cat, keywords in CATEGORY_KEYWORDS.items():
         for kw in keywords:
@@ -48,7 +53,7 @@ def guess_category(note: str) -> str:
 
 
 def parse_expense(text: str):
-    """Return (amount, category, note) or None if no amount is found."""
+    """Return (amount, category, item) or None if no amount is found."""
     text = text.strip()
     matches = list(AMOUNT_RE.finditer(text))
     if not matches:
@@ -73,5 +78,5 @@ def parse_expense(text: str):
     else:
         category = guess_category(rest)
 
-    note = " ".join(rest.split()) or "-"
-    return amount, category, note
+    item = " ".join(rest.split()) or "-"
+    return amount, category, item

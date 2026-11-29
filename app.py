@@ -198,6 +198,13 @@ async def handle(msg: dict):
         return
 
     now = datetime.now(config.TZ)
+    this_month = [(now.year, now.month)]
+    last_two = google.months_between(now.replace(day=1) - timedelta(days=1), now)
+
+    # One-time upgrade for sheets made by the first version (single tab).
+    moved = await sheet.migrate_legacy()
+    if moved:
+        await tg.send(chat_id, f"🗂 Upgraded your sheet: moved {moved} expenses into monthly tabs.")
 
     if command in ("/today", "/week", "/month"):
         if command == "/today":
@@ -206,12 +213,13 @@ async def handle(msg: dict):
             since, title = start_of_day(now - timedelta(days=6)), "Last 7 days"
         else:
             since, title = start_of_day(now.replace(day=1)), now.strftime("%B %Y")
-        rows = [r for r in await sheet.rows() if r["when"] >= since]
+        rows = await sheet.rows(google.months_between(since, now))
+        rows = [r for r in rows if r["when"] >= since]
         await tg.send(chat_id, summary(rows, title))
         return
 
     if command == "/recent":
-        rows = (await sheet.rows())[-10:]
+        rows = (await sheet.rows(last_two))[-10:]
         if not rows:
             await tg.send(chat_id, "No expenses yet.")
             return
@@ -220,19 +228,20 @@ async def handle(msg: dict):
             rid = f"#{r['id']}" if r["id"] is not None else "–"
             lines.append(
                 f"{rid}  {r['when']:%d %b %H:%M}  {fmt(r['amount'])}  "
-                f"{esc(r['note'])} <code>[{esc(r['category'])}]</code>"
+                f"{esc(r['item'])} <code>[{esc(r['category'])}]</code>"
             )
         await tg.send(chat_id, "\n".join(lines))
         return
 
     if command == "/undo":
-        rows = await sheet.rows()
+        rows = await sheet.rows(last_two)
         if not rows:
             await tg.send(chat_id, "Nothing to undo.")
             return
-        last = rows[-1]
-        await sheet.delete_row(last["row"])
-        await tg.send(chat_id, f"🗑 Removed {fmt(last['amount'])} {esc(last['note'])}")
+        # Most recently logged = highest id (falls back to latest date)
+        last = max(rows, key=lambda r: (r["id"] or 0, r["when"]))
+        await sheet.delete_row(last["sheet_id"], last["row"])
+        await tg.send(chat_id, f"🗑 Removed {fmt(last['amount'])} {esc(last['item'])}")
         return
 
     if command == "/delete":
@@ -244,8 +253,8 @@ async def handle(msg: dict):
         if not match:
             await tg.send(chat_id, f"No entry #{target} found.")
             return
-        await sheet.delete_row(match["row"])
-        await tg.send(chat_id, f"🗑 Deleted #{target}: {fmt(match['amount'])} {esc(match['note'])}")
+        await sheet.delete_row(match["sheet_id"], match["row"])
+        await tg.send(chat_id, f"🗑 Deleted #{target}: {fmt(match['amount'])} {esc(match['item'])}")
         return
 
     if command == "/export":
@@ -255,11 +264,11 @@ async def handle(msg: dict):
             return
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(google.HEADER)
+        w.writerow(["Date", "Item", "Category", "Amount", "ID"])
         for r in rows:
-            w.writerow([r["id"], f"{r['when']:%Y-%m-%d %H:%M}", r["amount"], r["category"], r["note"]])
+            w.writerow([f"{r['when']:%Y-%m-%d %H:%M}", r["item"], r["category"], r["amount"], r["id"]])
         await tg.send_document(
-            chat_id, f"expenses_{now:%Y%m%d}.csv", buf.getvalue().encode(), f"{len(rows)} expenses"
+            chat_id, f"kiasu_kash_{now:%Y%m%d}.csv", buf.getvalue().encode(), f"{len(rows)} expenses"
         )
         return
 
@@ -272,14 +281,14 @@ async def handle(msg: dict):
     if not parsed:
         await tg.send(chat_id, "I couldn't find an amount. Try something like: <code>12.50 lunch</code>")
         return
-    amount, category, note = parsed
+    amount, category, item = parsed
     eid = await store.next_id(user_id)
-    await sheet.append(eid, now, amount, category, note)
+    await sheet.append(eid, now, amount, category, item)
 
-    today_total = sum(r["amount"] for r in await sheet.rows() if r["when"] >= start_of_day(now))
+    today_total = sum(r["amount"] for r in await sheet.rows(this_month) if r["when"] >= start_of_day(now))
     await tg.send(
         chat_id,
-        f"✅ Logged <b>{fmt(amount)}</b> — {esc(note)} <code>[{esc(category)}]</code>  (#{eid})\n"
+        f"✅ Logged <b>{fmt(amount)}</b> — {esc(item)} <code>[{esc(category)}]</code>  (#{eid})\n"
         f"Today so far: {fmt(today_total)}",
     )
 
@@ -332,8 +341,10 @@ async def oauth_callback(state: str = "", code: str = "", error: str = ""):
     )
     await store.clear_access_token(tg_id)
     reused = await sheet.exists()
-    if not reused:
-        await sheet.create()
+    if reused:
+        await sheet.migrate_legacy()
+    else:
+        await sheet.create(datetime.now(config.TZ))
     await store.save_user(tg_id, refresh_token, sheet.spreadsheet_id)
 
     await tg.send(
