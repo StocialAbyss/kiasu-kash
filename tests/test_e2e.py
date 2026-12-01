@@ -41,6 +41,14 @@ async def fake_cmd(*a):
         for k in a[1:]:
             R.pop(k, None)
         return 1
+    if c == "SADD":
+        R.setdefault(a[1] + ":set", set()).add(a[2])
+        return 1
+    if c == "SREM":
+        R.get(a[1] + ":set", set()).discard(a[2])
+        return 1
+    if c == "SMEMBERS":
+        return sorted(R.get(a[1] + ":set", set()))
     if c == "GETDEL":
         return R.pop(a[1], None)
     if c == "INCR":
@@ -84,6 +92,7 @@ def handle_sheets(req):
         return httpx.Response(200, json={"sheets": [
             {"properties": {"title": t, "sheetId": v["id"]}} for t, v in tabs.items()]})
     if path.endswith("/SID:batchUpdate"):
+        SHEET.setdefault("requests", []).extend(body["requests"])
         for r in body["requests"]:
             if "addSheet" in r:
                 p = r["addSheet"]["properties"]
@@ -293,3 +302,126 @@ def test_public_pages():
     p = c.get("/privacy")
     assert p.status_code == 200 and "Limited Use" in p.text and "/disconnect" in p.text
     assert c.get("/terms").status_code == 200
+
+
+def test_beauty_category_and_breakdown():
+    R.clear(); SHEET["tabs"].clear(); SHEET["requests"] = []; sent.clear()
+    c = TestClient(A.app)
+    with respx.mock(assert_all_called=False) as m:
+        setup_mocks(m)
+        connect(c)
+        # New sheets get beauty in the dropdown
+        dropdowns = [r for r in SHEET["requests"] if "setDataValidation" in r]
+        values = [v["userEnteredValue"] for v in dropdowns[0]["setDataValidation"]["rule"]["condition"]["values"]]
+        assert "beauty" in values
+        msg(c, "35 haircut")
+        assert "<b>Category:</b> beauty" in last()
+        log_expense(c, "4.50 chicken rice")
+        saved = log_expense(c, "grab 12.80")
+        assert "Today so far: SGD 17.30" in saved
+        assert "• transport: SGD 12.80" in saved and "• food: SGD 4.50" in saved
+        assert saved.index("transport") < saved.index("• food")  # biggest first
+
+
+def test_existing_sheet_gets_new_dropdown():
+    R.clear(); SHEET["tabs"].clear(); SHEET["requests"] = []; sent.clear()
+    month = datetime.now(config.TZ).strftime("%b %Y")
+    SHEET["tabs"][month] = {"id": 7, "rows": [google.HEADER]}
+    R["user:42"] = json.dumps({"refresh_token": store.encrypt("RT"), "spreadsheet_id": "SID", "layout": 2})
+    c = TestClient(A.app)
+    with respx.mock(assert_all_called=False) as m:
+        setup_mocks(m)
+        msg(c, "/today")
+        upd = [r for r in SHEET["requests"] if "setDataValidation" in r]
+        assert upd and upd[0]["setDataValidation"]["range"]["sheetId"] == 7
+        assert json.loads(R["user:42"])["layout"] == store.LAYOUT
+        SHEET["requests"].clear()
+        msg(c, "/today")  # only once
+        assert not SHEET["requests"]
+
+
+def test_recurring_payments():
+    from datetime import date as _date
+
+    from expense_bot import recurring as rec
+    R.clear(); SHEET["tabs"].clear(); SHEET["requests"] = []; sent.clear()
+    c = TestClient(A.app)
+    today = datetime.now(config.TZ).date()
+    month = datetime.now(config.TZ).strftime("%b %Y")
+    with respx.mock(assert_all_called=False) as m:
+        setup_mocks(m)
+        connect(c)
+
+        msg(c, "/recurring"); assert "don't have any yet" in last()
+        msg(c, "/recurring hello"); assert "couldn't find an amount" in last()
+
+        day = 28 if today.day != 28 else 27  # a day that isn't today
+        msg(c, f"/recurring 15.98 netflix monthly on {day}th")
+        assert f"every month on the {day}th" in last() and "entertainment" in last()
+        pid = buttons()[0].split(":")[1]
+        assert set(b.split(":")[0] for b in buttons()) == {"s", "x", "c", "f"}
+
+        # Switch frequency and back: the day is kept
+        tap(c, f"f:{pid}"); assert f"g:{pid}:weekly" in buttons()
+        tap(c, f"g:{pid}:weekly"); assert "every " + rec.WEEKDAYS[today.weekday()].capitalize() in texts("editMessageText")[-1]
+        tap(c, f"g:{pid}:monthly"); assert f"on the {day}th" in texts("editMessageText")[-1]
+        tap(c, f"c:{pid}"); tap(c, f"k:{pid}:bills"); assert "<b>Category:</b> bills" in texts("editMessageText")[-1]
+
+        tap(c, f"s:{pid}")
+        done = texts("editMessageText")[-1]
+        assert "Saved: <b>netflix</b>" in done and "Next reminder" in done
+        items = json.loads(R["recurring:42"])
+        due = _date.fromisoformat(items[0]["next"])
+        assert due == rec.next_due(items[0]["rule"], today) and due != today
+
+        msg(c, "/recurring"); assert "netflix" in last() and "rd:1" in buttons()
+
+        # Daily job: needs auth
+        assert c.get("/api/cron").status_code == 403
+        assert c.get("/api/cron?secret=wrong").status_code == 403
+        r = c.get(f"/api/cron?secret=sec&day={due - timedelta(days=1)}")
+        assert r.json()["reminders_sent"] == 0
+        r = c.get(f"/api/cron?secret=sec&day={due}")
+        assert r.json()["reminders_sent"] == 1
+        assert "netflix is due" in last() and "15.98" in last()
+        rpid = buttons()[0].split(":")[1]
+        # Bills vary: edit the amount before saving
+        tap(c, f"e:{rpid}"); msg(c, "17.20 netflix")
+        assert "17.20" in last()
+        tap(c, f"s:{rpid}")
+        assert "Saved <b>SGD 17.20</b>" in texts("editMessageText")[-1]
+        assert SHEET["tabs"][month]["rows"][-1][1] == "netflix"
+        assert SHEET["tabs"][month]["rows"][-1][2] == "bills"
+
+        nxt = _date.fromisoformat(json.loads(R["recurring:42"])[0]["next"])
+        assert nxt == rec.after(items[0]["rule"], due)
+        assert c.get(f"/api/cron?secret=sec&day={due}").json()["reminders_sent"] == 0  # no repeats
+
+        # Missed several months: one reminder, then skip ahead
+        late = nxt + timedelta(days=100)
+        assert c.get(f"/api/cron?secret=sec&day={late}").json()["reminders_sent"] == 1
+        assert _date.fromisoformat(json.loads(R["recurring:42"])[0]["next"]) > late
+
+        # Vercel's own cron call uses a bearer token
+        config.CRON_SECRET = "cronsec"
+        try:
+            assert c.get("/api/cron", headers={"Authorization": "Bearer cronsec"}).status_code == 200
+            assert c.get("/api/cron", headers={"Authorization": "Bearer nope"}).status_code == 403
+        finally:
+            config.CRON_SECRET = ""
+
+        # Due today: reminded straight away
+        msg(c, "/recurring 3 kopi weekly")
+        tap(c, f"s:{buttons()[0].split(':')[1]}")
+        assert "kopi is due today" in texts("sendMessage")[-1]
+        kopi = json.loads(R["recurring:42"])[-1]
+        assert _date.fromisoformat(kopi["next"]) == today + timedelta(days=7)
+
+        # Remove
+        msg(c, "/recurring")
+        tap(c, "rd:1")
+        assert "<b>netflix</b>" not in texts("editMessageText")[-1] and "<b>kopi</b>" in texts("editMessageText")[-1]
+
+        # Disconnect clears them
+        msg(c, "/disconnect")
+        assert "recurring:42" not in R and "42" not in R.get("recurring:users:set", set())

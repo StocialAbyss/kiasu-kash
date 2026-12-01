@@ -47,3 +47,6 @@ CONTACT_EMAIL = _env("CONTACT_EMAIL")
 GOOGLE_SITE_VERIFICATION = _env("GOOGLE_SITE_VERIFICATION")
 # Telegram username of the bot, without @ (used on the website).
 BOT_USERNAME = _env("BOT_USERNAME", default="kiasu_kash_bot")
+
+# Vercel sends "Authorization: Bearer <CRON_SECRET>" with each cron run.
+CRON_SECRET = _env("CRON_SECRET")

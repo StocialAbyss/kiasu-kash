@@ -6,6 +6,7 @@ Routes
   GET  /oauth/start       Redirects the user to Google's consent screen
   GET  /oauth/callback    Google redirects back here; we create the sheet
   GET  /setup?secret=...  One-time: registers the webhook with Telegram
+  GET  /api/cron          Daily (Vercel Cron): sends reminders for recurring payments
 """
 
 import asyncio
@@ -18,12 +19,13 @@ import io
 import logging
 import secrets
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from expense_bot import assets, config, google, pages, store
+from expense_bot import recurring as rec
 from expense_bot import telegram as tg
 from expense_bot.parsing import TAG_RE, parse_expense
 
@@ -78,17 +80,32 @@ def esc(s) -> str:
     return html.escape(str(s))
 
 
-def summary(rows: list[dict], title: str) -> str:
-    if not rows:
-        return f"<b>{esc(title)}</b>\nNo expenses yet."
+def category_lines(rows: list[dict], percent: bool = True) -> list[str]:
+    """'• food: SGD 12.00 (40%)' lines, biggest category first."""
     total = sum(r["amount"] for r in rows)
     by_cat: dict[str, float] = {}
     for r in rows:
         by_cat[r["category"]] = by_cat.get(r["category"], 0) + r["amount"]
-    lines = [f"<b>{esc(title)}</b>", f"Total: <b>{fmt(total)}</b> ({len(rows)} item{'s' if len(rows) != 1 else ''})", ""]
+    lines = []
     for cat, amt in sorted(by_cat.items(), key=lambda kv: -kv[1]):
-        lines.append(f"• {esc(cat)}: {fmt(amt)} ({amt / total * 100:.0f}%)")
-    return "\n".join(lines)
+        pct = f" ({amt / total * 100:.0f}%)" if percent and total else ""
+        lines.append(f"• {esc(cat)}: {fmt(amt)}{pct}")
+    return lines
+
+
+def summary(rows: list[dict], title: str) -> str:
+    if not rows:
+        return f"<b>{esc(title)}</b>\nNo expenses yet."
+    total = sum(r["amount"] for r in rows)
+    lines = [f"<b>{esc(title)}</b>", f"Total: <b>{fmt(total)}</b> ({len(rows)} item{'s' if len(rows) != 1 else ''})", ""]
+    return "\n".join(lines + category_lines(rows))
+
+
+def today_so_far(rows: list[dict]) -> str:
+    total = sum(r["amount"] for r in rows)
+    if not rows:
+        return f"Today so far: {fmt(0)}"
+    return "\n".join([f"<b>Today so far: {fmt(total)}</b>"] + category_lines(rows, percent=False))
 
 
 def start_of_day(dt: datetime) -> datetime:
@@ -109,6 +126,7 @@ HELP = (
     "/delete &lt;id&gt; – remove a specific entry\n"
     "/sheet – open your Google Sheet\n"
     "/export – download as CSV\n"
+    "/recurring – subscriptions and bills that repeat\n"
     "/disconnect – unlink Google"
 )
 
@@ -207,6 +225,10 @@ async def handle(msg: dict):
 
     if command == "/sheet":
         await tg.send(chat_id, "Here's your sheet:", button=("Open Google Sheet", sheet.url))
+        return
+
+    if command == "/recurring":
+        await handle_recurring_command(chat_id, user_id, arg.strip())
         return
 
     now = datetime.now(config.TZ)
@@ -315,14 +337,140 @@ async def handle(msg: dict):
 
 
 async def upgrade_if_needed(user_id: int, user: dict, sheet: google.UserSheet) -> int:
-    """Move v1 single-tab sheets to monthly tabs, once. Skips the Google call
-    entirely for users already on the new layout."""
-    if user.get("layout") == store.LAYOUT:
+    """Bring older sheets up to date, once per user: move v1 single-tab sheets to
+    monthly tabs, and refresh category dropdowns. Skips Google entirely when current."""
+    layout = user.get("layout") or 1
+    if layout >= store.LAYOUT:
         return 0
-    moved = await sheet.migrate_legacy()
+    moved = await sheet.migrate_legacy() if layout < 2 else 0
+    if layout < 3:
+        await sheet.refresh_category_dropdowns()
     await store.save_user(user_id, user["refresh_token"], user["spreadsheet_id"])
     user["layout"] = store.LAYOUT
     return moved
+
+
+# --------------------------------------------------------------------------- #
+# Recurring payments
+# --------------------------------------------------------------------------- #
+RECURRING_HELP = (
+    "To add one, send <code>/recurring</code> followed by the payment and how often, e.g.\n"
+    "<code>/recurring 15.98 netflix monthly on 5th</code>\n"
+    "<code>/recurring 40 gym every monday</code>\n"
+    "<code>/recurring 120 insurance yearly on 15 mar</code>\n\n"
+    "On each due date I'll send it to you to check and save, so you can fix the amount for bills that vary."
+)
+REMINDER_TTL = 7 * 24 * 3600  # how long a due-date reminder can wait to be saved
+
+
+def recurring_text(p: dict, heading: str = "🔁 <b>Set up this recurring payment?</b>") -> str:
+    today = datetime.now(config.TZ).date()
+    return (
+        f"{heading}\n\n"
+        f"<b>Item:</b> {esc(p['item'])}\n"
+        f"<b>Amount:</b> {fmt(p['amount'])}\n"
+        f"<b>Category:</b> {esc(p['category'])}\n"
+        f"<b>Repeats:</b> {rec.describe(p['rule'])}\n"
+        f"<b>First reminder:</b> {rec.next_due(p['rule'], today):%a %d %b %Y}"
+    )
+
+
+def recurring_keyboard(pid: str) -> list:
+    return [
+        [("✅ Save", f"s:{pid}"), ("❌ Cancel", f"x:{pid}")],
+        [("🏷 Category", f"c:{pid}"), ("🔁 How often", f"f:{pid}")],
+    ]
+
+
+def frequency_keyboard(pid: str, current: str) -> list:
+    return [[(("• " if f == current else "") + f.capitalize(), f"g:{pid}:{f}") for f in rec.FREQS],
+            [("« Back", f"b:{pid}")]]
+
+
+async def recurring_list(user_id: int) -> tuple[str, list]:
+    items = await store.get_recurring(user_id)
+    if not items:
+        return "🔁 <b>Recurring payments</b>\n\nYou don't have any yet.\n\n" + RECURRING_HELP, []
+    lines = ["🔁 <b>Recurring payments</b>", ""]
+    keyboard = []
+    for it in items:
+        nxt = date.fromisoformat(it["next"])
+        lines.append(f"<b>{esc(it['item'])}</b>: {fmt(it['amount'])} <code>[{esc(it['category'])}]</code>\n"
+                     f"{rec.describe(it['rule'])}, next on {nxt:%a %d %b}")
+        keyboard.append([(f"🗑 Remove {it['item'][:24]}", f"rd:{it['id']}")])
+    lines += ["", RECURRING_HELP]
+    return "\n".join(lines), keyboard
+
+
+async def handle_recurring_command(chat_id: int, user_id: int, arg: str):
+    if not arg or arg.lower() in ("list", "show"):
+        text, keyboard = await recurring_list(user_id)
+        await tg.send(chat_id, text, keyboard=keyboard or None)
+        return
+    today = datetime.now(config.TZ).date()
+    parsed = rec.parse_recurring(arg, today)
+    if not parsed:
+        await tg.send(chat_id, "I couldn't find an amount.\n\n" + RECURRING_HELP)
+        return
+    amount, category, item, rule = parsed
+    pid = secrets.token_hex(4)
+    draft = {"type": "recurring", "amount": amount, "category": category, "item": item, "rule": rule}
+    await store.save_pending(user_id, pid, draft)
+    await tg.send(chat_id, recurring_text(draft), keyboard=recurring_keyboard(pid))
+
+
+async def send_reminder(user_id: int, chat_id: int, it: dict, due: date):
+    """Send a due recurring payment as a normal expense preview to confirm."""
+    now = datetime.now(config.TZ)
+    when = now if due >= now.date() else datetime.combine(due, datetime.min.time(), config.TZ).replace(hour=9)
+    pid = secrets.token_hex(4)
+    pending = {"amount": it["amount"], "category": it["category"], "item": it["item"],
+               "when": when.isoformat(), "recurring_id": it["id"]}
+    await store.save_pending(user_id, pid, pending, ttl=REMINDER_TTL)
+    heading = f"🔁 <b>{esc(it['item'])} is due {'today' if due == now.date() else f'on {due:%a %d %b}'}</b>"
+    await tg.send(chat_id, preview_text(pending, heading + "\nCheck the amount, then save it:"),
+                  keyboard=preview_keyboard(pid))
+
+
+async def save_recurring(user_id: int, chat_id: int, draft: dict) -> dict:
+    today = datetime.now(config.TZ).date()
+    items = await store.get_recurring(user_id)
+    it = {"id": await store.next_recurring_id(user_id), "amount": draft["amount"],
+          "category": draft["category"], "item": draft["item"], "rule": draft["rule"],
+          "chat_id": chat_id, "next": rec.next_due(draft["rule"], today).isoformat()}
+    due = date.fromisoformat(it["next"])
+    if due <= today:  # due today: remind straight away instead of waiting for tomorrow's run
+        await send_reminder(user_id, chat_id, it, due)
+        it["next"] = rec.after(it["rule"], due).isoformat()
+    items.append(it)
+    await store.save_recurring(user_id, items)
+    return it
+
+
+async def run_recurring(today: date) -> int:
+    """Send reminders for everything due on or before `today`. Returns how many were sent."""
+    sent = 0
+    for user_id in await store.recurring_users():
+        try:
+            items = await store.get_recurring(user_id)
+            changed = False
+            for it in items:
+                due = date.fromisoformat(it["next"])
+                if due > today:
+                    continue
+                await send_reminder(user_id, it.get("chat_id", user_id), it, due)
+                sent += 1
+                # Skip ahead past any missed dates; one reminder is enough.
+                nxt = rec.after(it["rule"], due)
+                while nxt <= today:
+                    nxt = rec.after(it["rule"], nxt)
+                it["next"] = nxt.isoformat()
+                changed = True
+            if changed:
+                await store.save_recurring(user_id, items)
+        except Exception:
+            log.exception("Recurring reminders failed for user %s", user_id)
+    return sent
 
 
 # --------------------------------------------------------------------------- #
@@ -363,28 +511,59 @@ async def handle_callback(cq: dict):
         await tg.answer_callback(cq["id"], "This bot is private.")
         return
 
+    if action == "rd":  # remove a recurring payment (from the /recurring list)
+        await tg.answer_callback(cq["id"], "Removed")
+        items = [it for it in await store.get_recurring(user_id) if str(it["id"]) != pid]
+        await store.save_recurring(user_id, items)
+        text, keyboard = await recurring_list(user_id)
+        await tg.edit(chat_id, mid, text, keyboard=keyboard or None)
+        return
+
     # Stop the button's loading spinner straight away, while we look things up.
     # Save takes the pending expense atomically so a double tap can't save twice.
     lookup = store.pop_pending(user_id, pid) if action == "s" else store.get_pending(user_id, pid)
     _, pending = await asyncio.gather(tg.answer_callback(cq["id"]), lookup)
 
     if not pending:
-        await tg.edit(chat_id, mid, "⌛ <i>Expired or already handled. Send the expense again to log it.</i>")
+        await tg.edit(chat_id, mid, "⌛ <i>Expired or already handled. Send it again if you still need it.</i>")
         return
+
+    is_recurring = pending.get("type") == "recurring"
+    keyboard = recurring_keyboard(pid) if is_recurring else preview_keyboard(pid)
+    ttl = REMINDER_TTL if pending.get("recurring_id") else store.PENDING_TTL
+
+    def render(p):
+        if is_recurring:
+            return recurring_text(p)
+        if p.get("recurring_id"):
+            return preview_text(p, f"🔁 <b>{esc(p['item'])} is due</b>\nCheck the amount, then save it:")
+        return preview_text(p)
 
     if action == "c":  # show category picker
         await tg.edit_keyboard(chat_id, mid, category_keyboard(pid, pending["category"]))
         return
 
-    if action == "b":  # back to Save / Cancel
-        await tg.edit_keyboard(chat_id, mid, preview_keyboard(pid))
+    if action == "b":  # back to the main buttons
+        await tg.edit_keyboard(chat_id, mid, keyboard)
         return
 
     if action == "k":  # picked a category
         pending["category"] = extra or "other"
         await asyncio.gather(
+            store.save_pending(user_id, pid, pending, ttl=ttl),
+            tg.edit(chat_id, mid, render(pending), keyboard=keyboard),
+        )
+        return
+
+    if action == "f" and is_recurring:  # show frequency picker
+        await tg.edit_keyboard(chat_id, mid, frequency_keyboard(pid, pending["rule"]["freq"]))
+        return
+
+    if action == "g" and is_recurring and extra in rec.FREQS:  # picked a frequency
+        pending["rule"]["freq"] = extra
+        await asyncio.gather(
             store.save_pending(user_id, pid, pending),
-            tg.edit(chat_id, mid, preview_text(pending), keyboard=preview_keyboard(pid)),
+            tg.edit(chat_id, mid, render(pending), keyboard=keyboard),
         )
         return
 
@@ -403,6 +582,16 @@ async def handle_callback(cq: dict):
         )
         return
 
+    if action == "s" and is_recurring:  # save the recurring payment
+        it = await save_recurring(user_id, chat_id, pending)
+        await tg.edit(
+            chat_id, mid,
+            f"🔁 Saved: <b>{esc(it['item'])}</b>, {fmt(it['amount'])} {rec.describe(it['rule'])}.\n"
+            f"Next reminder: {date.fromisoformat(it['next']):%a %d %b %Y}.\n\n"
+            "See or remove them with /recurring.",
+        )
+        return
+
     if action == "s":  # save to the sheet
         # Show progress immediately while we talk to Google.
         _, user, eid = await asyncio.gather(
@@ -411,8 +600,8 @@ async def handle_callback(cq: dict):
             store.next_id(user_id),
         )
         if not user:
-            await store.save_pending(user_id, pid, pending)
-            await tg.edit(chat_id, mid, preview_text(pending), keyboard=preview_keyboard(pid))
+            await store.save_pending(user_id, pid, pending, ttl=ttl)
+            await tg.edit(chat_id, mid, render(pending), keyboard=keyboard)
             await tg.send(chat_id, "Connect a Google Sheet first 👇",
                           button=("Connect Google Sheets", connect_link(user_id, chat_id)))
             return
@@ -430,19 +619,18 @@ async def handle_callback(cq: dict):
             )
         except Exception:
             # Put it back so they can tap Save again.
-            await store.save_pending(user_id, pid, pending)
+            await store.save_pending(user_id, pid, pending, ttl=ttl)
             await tg.edit(chat_id, mid, preview_text(pending, "⚠️ <b>Couldn't save. Try again?</b>"),
-                          keyboard=preview_keyboard(pid))
+                          keyboard=keyboard)
             raise
-        today_total = sum(r["amount"] for r in earlier
-                          if r["when"] >= start_of_day(now) and r["id"] != eid)
+        today = [r for r in earlier if r["when"] >= start_of_day(now) and r["id"] != eid]
         if when >= start_of_day(now):
-            today_total += pending["amount"]
+            today.append({"amount": pending["amount"], "category": pending["category"]})
         await tg.edit(
             chat_id, mid,
             f"✅ Saved <b>{fmt(pending['amount'])}</b> — {esc(pending['item'])} "
-            f"<code>[{esc(pending['category'])}]</code>  (#{eid})\n"
-            f"Today so far: {fmt(today_total)}",
+            f"<code>[{esc(pending['category'])}]</code>  (#{eid})\n\n"
+            + today_so_far(today),
         )
         return
 
@@ -497,6 +685,7 @@ async def oauth_callback(state: str = "", code: str = "", error: str = ""):
     reused = await sheet.exists()
     if reused:
         await sheet.migrate_legacy()
+        await sheet.refresh_category_dropdowns()
     else:
         await sheet.create(datetime.now(config.TZ))
     await store.save_user(tg_id, refresh_token, sheet.spreadsheet_id)
@@ -520,6 +709,19 @@ async def setup(secret: str = ""):
         raise HTTPException(status_code=403)
     res = await tg.set_webhook(f"{config.BASE_URL}/api/telegram", config.WEBHOOK_SECRET)
     return {"webhook": f"{config.BASE_URL}/api/telegram", "telegram": res}
+
+
+@app.get("/api/cron")
+async def cron(request: Request, secret: str = "", day: str = ""):
+    """Run by Vercel Cron once a day. Can also be triggered by hand with ?secret=<webhook secret>
+    (and ?day=YYYY-MM-DD to test a date)."""
+    bearer = request.headers.get("authorization", "")
+    from_vercel = bool(config.CRON_SECRET) and hmac.compare_digest(bearer, f"Bearer {config.CRON_SECRET}")
+    by_hand = bool(config.WEBHOOK_SECRET) and bool(secret) and hmac.compare_digest(secret, config.WEBHOOK_SECRET)
+    if not (from_vercel or by_hand):
+        raise HTTPException(status_code=403)
+    today = date.fromisoformat(day) if (day and by_hand) else datetime.now(config.TZ).date()
+    return {"date": today.isoformat(), "reminders_sent": await run_recurring(today)}
 
 
 @app.get("/")

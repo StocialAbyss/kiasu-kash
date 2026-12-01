@@ -16,6 +16,7 @@ Telegram ──webhook──▶ Vercel (FastAPI, app.py) ──▶ Google Sheets
 - **Token storage.** Google refresh tokens are encrypted with Fernet before they're saved to Redis.
 - **Webhook security.** Telegram calls are checked with the secret-token header. The OAuth `state` is HMAC-signed and expires after 15 minutes.
 - **Confirm before save.** Each expense is held in Redis (24 hours max) until the user taps Save.
+- **Recurring payments.** Stored per user in Redis. A daily Vercel Cron job (`vercel.json`, 01:00 UTC = 9am Singapore) calls `/api/cron`, which sends each due payment as an expense preview to confirm.
 
 ## 1. Create the Telegram bot
 
@@ -62,6 +63,7 @@ Add these in **Vercel → Settings → Environment Variables**, then redeploy.
 | `CONTACT_EMAIL` | *(optional)* shown on the privacy and terms pages |
 | `CURRENCY` / `TIMEZONE` | *(optional)* default `SGD` / `Asia/Singapore` |
 | `SHEET_TITLE` | *(optional)* name of the sheet created for users, default `Kiasu Kash` |
+| `CRON_SECRET` | Random string. Vercel sends it to `/api/cron` so only Vercel can trigger reminders |
 | `ALLOWED_USER_IDS` | *(optional)* comma-separated Telegram IDs to make the bot private |
 | `GOOGLE_SITE_VERIFICATION` | *(optional)* Search Console HTML-tag code, for Google brand verification |
 
@@ -77,10 +79,21 @@ https://<domain>/setup?secret=<TELEGRAM_WEBHOOK_SECRET>
 
 You should see `"ok": true`. Then message your bot `/start`.
 
+## Recurring reminders
+
+`vercel.json` schedules `/api/cron` once a day. On the Hobby plan, Vercel runs it at some point within the scheduled hour. To test it by hand:
+
+```
+https://<domain>/api/cron?secret=<TELEGRAM_WEBHOOK_SECRET>&day=2026-12-05
+```
+
+`day` is optional and pretends today is that date.
+
 ## Project layout
 
 ```
-app.py                  FastAPI app: webhook, confirm buttons, OAuth, web pages
+app.py                  FastAPI app: webhook, confirm buttons, recurring, cron, OAuth, web pages
+vercel.json             daily cron schedule for recurring reminders
 expense_bot/
   config.py             environment variables
   parsing.py            "12.50 lunch" → amount, item, category
@@ -88,6 +101,7 @@ expense_bot/
   store.py              Upstash Redis + token encryption
   telegram.py           Telegram Bot API calls
   http.py               shared HTTP client (keeps connections alive)
+  recurring.py          recurring payments: parsing "monthly on 5th", due dates
   pages.py              home, privacy and terms pages
   assets.py             embedded logo and icons (generated from assets/)
 assets/                 logo source files

@@ -42,7 +42,11 @@ Uncle:  📝 Confirm this expense?
         (tap Save)
 
 Uncle:  ✅ Saved SGD 4.50 — chicken rice [food] (#14)
+
         Today so far: SGD 48.60
+        • shopping: SGD 23.90
+        • transport: SGD 12.80
+        • food: SGD 11.90
 ```
 
 ## Fixing an expense before you save
@@ -67,9 +71,28 @@ Unsaved expenses expire after 24 hours.
 | `/delete 12` | Removes expense #12 |
 | `/sheet` | Opens your Google Sheet |
 | `/export` | Everything as a CSV file |
+| `/recurring` | Your subscriptions and bills that repeat, with buttons to remove them |
+| `/recurring 15.98 netflix monthly on 5th` | Sets up a new recurring payment |
 | `/connect` | Links your Google account (or reconnects it) |
 | `/disconnect` | Unlinks Google. Your sheet stays in your Drive. |
 | `/help` | Shows the list of commands |
+
+## Recurring payments
+
+For subscriptions and bills, tell Uncle once and he'll remind you each time it's due.
+
+```
+/recurring 15.98 netflix monthly on 5th
+/recurring 40 gym every monday
+/recurring 120 insurance yearly on 15 mar
+/recurring 1500 rent monthly on 1st
+```
+
+- **How often:** `weekly`, `monthly` or `yearly`. You can also change it with the **🔁 How often** button before saving. If you don't say, it's monthly.
+- **Which day:** `on 5th`, `every monday`, `on 15 mar`. If you don't say, it's today's date. Days after the 28th fall on the last day of shorter months.
+- **On the due date** (around 9am), Uncle sends the payment as a normal expense to check. Tap **✅ Save** to log it, or **✏️ Edit** first if the bill amount changed. Reminders wait up to 7 days for you to save them.
+- If it's due today when you set it up, you get the first reminder straight away.
+- Send `/recurring` to see them all and remove any you no longer pay for.
 
 ## Categories
 
@@ -82,6 +105,7 @@ Uncle guesses the category from what you type. To choose it yourself, add a `#ta
 | shopping | shopee, lazada, uniqlo, ikea, daiso |
 | entertainment | movie, netflix, spotify, concert, ktv |
 | bills | phone, singtel, wifi, rent, insurance, utilities |
+| beauty | haircut, salon, barber, nails, facial, skincare, makeup, sephora, spa, massage |
 | health | gym, clinic, doctor, pharmacy, dental |
 | education | book, course, textbook, printing |
 | other | anything else |
@@ -98,7 +122,7 @@ Any `#tag` works, even one that isn't on this list, like `#gifts`.
 ## Privacy
 
 - Uncle can only open **the one sheet he creates for you**. The bot uses Google's `drive.file` permission, which can't see any of your other files.
-- Your expenses live **in your own Google Drive**. The bot doesn't keep a copy.
+- Your expenses live **in your own Google Drive**. The bot doesn't keep a copy. The only spending details it stores are the recurring payments you set up, so it knows when to remind you.
 - Send `/disconnect` at any time to remove access. Your sheet stays yours.
 
 Read the full [privacy policy](https://kiasukash.vercel.app/privacy).

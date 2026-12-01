@@ -122,6 +122,14 @@ def money_pattern() -> str:
     return f'"{config.CURRENCY} "#,##0.00'
 
 
+def category_dropdown(sid: int) -> dict:
+    """Category dropdown (not strict, so new #tags still work)."""
+    return {"setDataValidation": {"range": _rng(sid, 1, ROWS, 2, 3), "rule": {
+        "condition": {"type": "ONE_OF_LIST",
+                      "values": [{"userEnteredValue": c} for c in CATEGORIES]},
+        "strict": False, "showCustomUi": True}}}
+
+
 def month_tab_requests(sid: int) -> list[dict]:
     """Formatting for a freshly created month tab."""
     money = {"numberFormat": {"type": "CURRENCY", "pattern": money_pattern()}}
@@ -150,11 +158,7 @@ def month_tab_requests(sid: int) -> list[dict]:
         _fmt(_rng(sid, 0, 1, 4, 5),
              {"textFormat": {"foregroundColor": WHITE, "bold": True, "fontSize": 9}},
              "userEnteredFormat.textFormat"),
-        # Category dropdown (not strict, so new #tags still work)
-        {"setDataValidation": {"range": _rng(sid, 1, ROWS, 2, 3), "rule": {
-            "condition": {"type": "ONE_OF_LIST",
-                          "values": [{"userEnteredValue": c} for c in CATEGORIES]},
-            "strict": False, "showCustomUi": True}}},
+        category_dropdown(sid),
         # Column widths: Date, Item, Category, Amount, #, gap, label, value
         _width(sid, 0, 210), _width(sid, 1, 260), _width(sid, 2, 130),
         _width(sid, 3, 120), _width(sid, 4, 45), _width(sid, 5, 30),
@@ -292,6 +296,11 @@ class UserSheet:
             return True
         except NeedsReconnect:
             return False
+
+    async def refresh_category_dropdowns(self):
+        """Update every month tab's dropdown to the current category list."""
+        tabs = await self.tabs()
+        await self._batch([category_dropdown(sid) for t, sid in tabs.items() if tab_month(t)])
 
     async def migrate_legacy(self) -> int:
         """Move rows from the old single 'Expenses' tab into month tabs."""

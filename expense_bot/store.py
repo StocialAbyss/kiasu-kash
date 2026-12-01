@@ -42,7 +42,7 @@ async def get_user(tg_id: int) -> dict | None:
     return data if data["refresh_token"] else None
 
 
-LAYOUT = 2  # 2 = monthly tabs; anything else may need migrating
+LAYOUT = 3  # 2 = monthly tabs, 3 = + beauty in the category dropdown
 
 
 async def save_user(tg_id: int, refresh_token: str, spreadsheet_id: str, layout: int = LAYOUT):
@@ -52,7 +52,8 @@ async def save_user(tg_id: int, refresh_token: str, spreadsheet_id: str, layout:
 
 
 async def delete_user(tg_id: int):
-    await cmd("DEL", f"user:{tg_id}", f"at:{tg_id}")
+    await cmd("DEL", f"user:{tg_id}", f"at:{tg_id}", f"recurring:{tg_id}")
+    await cmd("SREM", "recurring:users", tg_id)
 
 
 async def get_cached_access_token(tg_id: int) -> str | None:
@@ -76,8 +77,8 @@ async def next_id(tg_id: int) -> int:
 PENDING_TTL = 24 * 3600
 
 
-async def save_pending(tg_id: int, pid: str, data: dict):
-    await cmd("SET", f"pending:{tg_id}:{pid}", json.dumps(data), "EX", PENDING_TTL)
+async def save_pending(tg_id: int, pid: str, data: dict, ttl: int = PENDING_TTL):
+    await cmd("SET", f"pending:{tg_id}:{pid}", json.dumps(data), "EX", ttl)
 
 
 async def get_pending(tg_id: int, pid: str) -> dict | None:
@@ -98,3 +99,26 @@ async def set_awaiting_edit(tg_id: int, pid: str, message_id: int):
 async def pop_awaiting_edit(tg_id: int) -> dict | None:
     raw = await cmd("GETDEL", f"awaiting:{tg_id}")
     return json.loads(raw) if raw else None
+
+
+# ---- recurring payments ---------------------------------------------------- #
+async def get_recurring(tg_id: int) -> list[dict]:
+    raw = await cmd("GET", f"recurring:{tg_id}")
+    return json.loads(raw) if raw else []
+
+
+async def save_recurring(tg_id: int, items: list[dict]):
+    if items:
+        await cmd("SET", f"recurring:{tg_id}", json.dumps(items))
+        await cmd("SADD", "recurring:users", tg_id)
+    else:
+        await cmd("DEL", f"recurring:{tg_id}")
+        await cmd("SREM", "recurring:users", tg_id)
+
+
+async def recurring_users() -> list[int]:
+    return [int(x) for x in (await cmd("SMEMBERS", "recurring:users") or [])]
+
+
+async def next_recurring_id(tg_id: int) -> int:
+    return int(await cmd("INCR", f"rseq:{tg_id}"))

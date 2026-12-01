@@ -31,6 +31,12 @@ CATEGORY_KEYWORDS = {
         "wifi", "electricity", "rent", "bill", "subscription", "insurance",
         "utilities", "water", "aircon", "conservancy",
     ],
+    "beauty": [
+        "haircut", "hair", "salon", "barber", "nails", "nail", "manicure",
+        "pedicure", "facial", "skincare", "makeup", "cosmetics", "sephora",
+        "sasa", "lipstick", "perfume", "spa", "massage", "lash", "lashes",
+        "brows", "waxing", "beauty",
+    ],
     "health": [
         "gym", "clinic", "doctor", "pharmacy", "guardian", "watsons",
         "medicine", "dental", "physio",

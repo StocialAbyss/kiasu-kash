@@ -7,7 +7,7 @@ from . import config
 BOT_USERNAME = config.BOT_USERNAME
 BOT_URL = f"https://t.me/{BOT_USERNAME}"
 APP_NAME = "Kiasu Kash"
-UPDATED = "29 November 2026"
+UPDATED = "1 December 2026"
 
 FONTS = ("https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900"
          "&family=IBM+Plex+Mono:wght@400;600&display=swap")
@@ -257,7 +257,7 @@ def home() -> str:
       <div class="kb"><span>✅ Save</span><span>❌ Cancel</span><span>🏷 Category</span><span>✏️ Edit</span></div></div></li>
     <li><h3>Check it, then save</h3>
       <p>Wrong category? Change it before saving. Tap Save and it's in your sheet.</p>
-      <div class="phone"><div class="bub">✅ Saved <b>{c} 4.50</b> — chicken rice [food]<br>Today so far: {c} 48.60</div></div></li>
+      <div class="phone"><div class="bub">✅ Saved <b>{c} 4.50</b> — chicken rice [food]<br><br><b>Today so far: {c} 48.60</b><br>• shopping: {c} 23.90<br>• transport: {c} 12.80<br>• food: {c} 11.90</div></div></li>
   </ol>
 </section>
 
@@ -274,6 +274,7 @@ def home() -> str:
       <tr><td><code>/delete 12</code></td><td>Removes expense #12.</td></tr>
       <tr><td><code>/sheet</code></td><td>A link to open your Google Sheet.</td></tr>
       <tr><td><code>/export</code></td><td>Everything as a CSV file.</td></tr>
+      <tr><td><code>/recurring</code></td><td>Your subscriptions and bills that repeat. Set one up with <code>/recurring 15.98 netflix monthly on 5th</code> and Uncle reminds you on each due date.</td></tr>
       <tr><td><code>/disconnect</code></td><td>Unlinks your Google account. Your sheet stays in your Drive.</td></tr>
     </tbody>
   </table>
@@ -328,7 +329,8 @@ def _doc(title: str, intro: str, body: str) -> str:
 
 def privacy() -> str:
     intro = (f"The short version: your expenses are saved in a Google Sheet in your own Drive. {APP_NAME} can only "
-             "open that one sheet, keeps no copy of your expenses, and never sells or shares your data.")
+             "open that one sheet, keeps no copy of your expenses (apart from recurring payments you set up), "
+             "and never sells or shares your data.")
     body = f"""
 <p>{APP_NAME} (“we”, “the app”) is a personal expense tracker that you use through the Telegram bot
 <a href="{BOT_URL}">@{BOT_USERNAME}</a>. This policy explains what information the app handles and why.</p>
@@ -342,6 +344,8 @@ It's held briefly (up to 24 hours) while you confirm it, then written to your Go
 We don't keep a copy of your expenses.</li>
 <li><b>Google account access.</b> When you connect Google, we store an encrypted OAuth refresh token and the ID of the
 spreadsheet we created for you, so the bot can keep adding to that sheet.</li>
+<li><b>Recurring payments.</b> If you set one up with <span class="inline">/recurring</span>, we store its item name, amount,
+category and schedule so the bot can remind you when it's due. You can remove it at any time.</li>
 </ul>
 
 <h2>Google user data</h2>
@@ -358,7 +362,7 @@ No person reads it unless you ask us for support or the law requires it.</p>
 <h2>Where data is stored</h2>
 <ul>
 <li><b>Your expenses</b> are stored in your own Google Sheet, which you own and control.</li>
-<li><b>Your encrypted Google token, spreadsheet ID and Telegram user ID</b> are stored in a database run by Upstash.
+<li><b>Your encrypted Google token, spreadsheet ID, Telegram user ID and any recurring payments</b> are stored in a database run by Upstash.
 The app itself runs on Vercel. Both are cloud providers that process data on our behalf.</li>
 <li>Messages pass through Telegram, which is covered by <a href="https://telegram.org/privacy">Telegram's privacy policy</a>.</li>
 </ul>
@@ -369,7 +373,7 @@ to confirm they genuinely come from Telegram.</p>
 
 <h2>Your choices and deleting your data</h2>
 <ul>
-<li>Send <span class="inline">/disconnect</span> to revoke Google access and delete your stored token and spreadsheet ID.</li>
+<li>Send <span class="inline">/disconnect</span> to revoke Google access and delete your stored token, spreadsheet ID and recurring payments.</li>
 <li>You can also remove access from your <a href="https://myaccount.google.com/permissions">Google Account permissions</a>.</li>
 <li>Your spreadsheet stays in your Google Drive after you disconnect. You can delete it whenever you like.</li>
 </ul>

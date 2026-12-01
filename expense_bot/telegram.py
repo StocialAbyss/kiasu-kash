@@ -78,6 +78,7 @@ COMMANDS = [
     ("undo", "Delete your last entry"),
     ("delete", "Delete an entry by id"),
     ("export", "Download as CSV"),
+    ("recurring", "Subscriptions and bills that repeat"),
     ("disconnect", "Unlink your Google account"),
     ("help", "How to use the bot"),
 ]
